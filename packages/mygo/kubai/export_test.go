@@ -24,14 +24,14 @@ func (ic *Icon) Bitmap(px int) *ui.Bitmap {
 	return ic.bitmap(ic.paint(Options{}), 0, 0, false, px, true)
 }
 
-// FreshBudget starts a new frame's budget for drawing bitmaps. The budget runs on the wall clock and is shared by every icon, so a test that draws many frames can leave it spent for the next one, which would then see a bitmap held back.
+// FreshBudget starts a new frame's budget for drawing bitmaps. The budget is shared by every icon, so a test that draws many frames can leave it spent for the next one, which would then see a bitmap held back.
 func FreshBudget() {
 	budget.mu.Lock()
 	budget.window, budget.spent = time.Time{}, 0
 	budget.mu.Unlock()
 }
 
-// NoBudget lifts the budget for drawing bitmaps until the test ends. A tester advances its own clock between frames while the budget runs on the wall clock, so on a slow machine the frames of one motion can spend a single frame's budget and see their bitmaps held back.
+// NoBudget lifts the budget for drawing bitmaps until the test ends. This lets pixel comparisons render every bitmap in a single frame.
 func NoBudget(t testing.TB) {
 	FreshBudget()
 	was := budgetPerFrame

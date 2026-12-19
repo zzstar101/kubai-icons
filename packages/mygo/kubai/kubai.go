@@ -71,7 +71,6 @@ type Icon struct {
 	cache   map[frameKey]*ui.SVG
 	fills   map[fillKey]*template
 	bitmaps map[bitmapKey]*ui.Bitmap
-	last    *ui.Bitmap // the bitmap drawn last, shown while a new one waits for the budget
 }
 
 // Name is the icon's upstream id, such as "folder-plus".
@@ -184,16 +183,16 @@ var budget struct {
 	spent  time.Duration
 }
 
-// budgetPerFrame is how long a frame may spend drawing bitmaps. A variable so that tests, which drive frames on a clock of their own while the budget runs on the wall clock, can lift it.
+// Charge wall-clock work to the painter’s frame clock, which also drives deferred repaints.
 var budgetPerFrame = 8 * time.Millisecond
 
 // budgetWindow is how long after the first bitmap of a frame others count as the same frame's.
 const budgetWindow = 12 * time.Millisecond
 
-func overBudget() bool {
+func overBudget(now time.Time) bool {
 	budget.mu.Lock()
 	defer budget.mu.Unlock()
-	if now := time.Now(); now.Sub(budget.window) > budgetWindow {
+	if now.Before(budget.window) || now.Sub(budget.window) > budgetWindow {
 		budget.window, budget.spent = now, 0
 	}
 	return budget.spent >= budgetPerFrame
@@ -371,6 +370,7 @@ func (ic *Icon) View(o Options) ui.Element {
 	}
 	baseOpts := o
 	baseOpts.ColorFunc = nil
+	view := iconView{Icon: ic}
 	return box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		now := pt.Now()
 		still := pt.ReduceMotion()
@@ -381,7 +381,7 @@ func (ic *Icon) View(o Options) ui.Element {
 		}
 		cur := baseOpts
 		cur.Color = color
-		ic.draw(pt, r, ic.paintTheme(cur, pt.Theme()), &v, a, !hovered, !o.NoShadow)
+		view.draw(pt, r, ic.paintTheme(cur, pt.Theme()), &v, a, !hovered, !o.NoShadow)
 	})
 }
 
@@ -429,14 +429,22 @@ func (m *motion) moving(now time.Time) (float64, bool) {
 	return m.from + (m.to-m.from)*float64(ease(max(t, 0))), true
 }
 
+// Each retained view keeps its own fallback. Two views can share an Icon
+// and its bitmap cache while showing different colours and motion states.
+type iconView struct {
+	*Icon
+	last *ui.Bitmap
+}
+
 // painter draws the icon's bitmap over the box it is given, the padded square round it where the shadow falls, at the display's resolution.
 func (ic *Icon) painter(p paint, hover, active *motion, out, shadow bool) func(*ui.Painter, ui.Rect) {
+	view := iconView{Icon: ic}
 	return func(pt *ui.Painter, r ui.Rect) {
-		ic.draw(pt, r, p, hover, active, out, shadow)
+		view.draw(pt, r, p, hover, active, out, shadow)
 	}
 }
 
-func (ic *Icon) draw(pt *ui.Painter, r ui.Rect, p paint, hover, active *motion, out, shadow bool) {
+func (ic *iconView) draw(pt *ui.Painter, r ui.Rect, p paint, hover, active *motion, out, shadow bool) {
 	now := pt.Now()
 	v, moving := hover.moving(now)
 	a := 0.0
@@ -456,12 +464,9 @@ func (ic *Icon) draw(pt *ui.Painter, r ui.Rect, p paint, hover, active *motion, 
 	dst := ui.Rect{X: r.X - pad*unit, Y: r.Y - pad*unit, W: full, H: full}
 	b := ic.cached(bitmapKey{newFrameKey(p, v, a, out), px, shadow})
 	if b == nil {
-		if overBudget() {
-			ic.mu.Lock()
-			last := ic.last
-			ic.mu.Unlock()
-			if last != nil {
-				pt.Image(last, dst, ui.Contain)
+		if overBudget(now) {
+			if ic.last != nil {
+				pt.Image(ic.last, dst, ui.Contain)
 			}
 			pt.RepaintAfter(time.Millisecond)
 			return
@@ -470,9 +475,7 @@ func (ic *Icon) draw(pt *ui.Painter, r ui.Rect, p paint, hover, active *motion, 
 		b = ic.bitmap(p, v, a, out, px, shadow)
 		spend(time.Since(start))
 	}
-	ic.mu.Lock()
 	ic.last = b
-	ic.mu.Unlock()
 	pt.Image(b, dst, ui.Contain)
 }
 

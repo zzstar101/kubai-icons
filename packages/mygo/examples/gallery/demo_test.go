@@ -37,6 +37,8 @@ func demoGallery() *gallery {
 func TestPreviewPlaysOnItsOwn(t *testing.T) {
 	tt := ui.NewTesterWith(demoGallery().view, 1280, 820, ui.TesterOptions{})
 	tt.SetLocale("en")
+	// Let deferred grid and preview paints finish before sampling the rest pose.
+	tt.Advance(150 * time.Millisecond)
 	hint := english.previewDemo
 	rest := previewPixels(t, tt, hint)
 	tt.Advance(demoIn + 600*time.Millisecond)
@@ -53,6 +55,8 @@ func TestPreviewPlaysOnItsOwn(t *testing.T) {
 func TestPreviewStillWithLessMotion(t *testing.T) {
 	tt := ui.NewTesterWith(demoGallery().view, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.SetLocale("en")
+	// Let deferred grid and preview paints finish before sampling the rest pose.
+	tt.Advance(150 * time.Millisecond)
 	hint := english.previewHint
 	rest := previewPixels(t, tt, hint)
 	tt.Advance(demoIn + 600*time.Millisecond)
